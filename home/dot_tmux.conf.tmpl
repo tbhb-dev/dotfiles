@@ -3,6 +3,8 @@
 {{- $isDevcontainer := or (env "REMOTE_CONTAINERS") (env "CODESPACES") -}}
 set -g default-terminal "tmux-256color"
 set -ag terminal-overrides ",*:RGB"
+# Let tmux pass OSC 8 hyperlinks from Ghostty.
+set -as terminal-features ',xterm-ghostty:hyperlinks'
 
 # A server started from a terminal login shell inherits the 1Password marker and
 # socket. Panes run login shells that set both again for the operator; anything else
