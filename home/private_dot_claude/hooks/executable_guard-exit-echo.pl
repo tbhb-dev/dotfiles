@@ -97,7 +97,8 @@ sub strip_heredocs {
 #
 # Quotes, command substitution, and subshells all suppress the split, so
 # `bash -c 'a; b'` stays one segment and its inside is never mistaken for
-# the caller's.
+# the caller's. The unsafe flag leaves detection intact while ruling out
+# rewrites when the splitter cannot establish a reliable shell boundary.
 sub split_top_level {
     my ($text) = @_;
     my ( @segments, $quote, $unsafe );
@@ -129,6 +130,12 @@ sub split_top_level {
             $unsafe = 1 if $c eq '`' || ( $c eq q{'} && $i && substr( $text, $i - 1, 1 ) eq '$' );
             $quote = $c;
             $i++;
+            next;
+        }
+
+        # Simple braced expansions have no operators to split on.
+        if ( $two eq '${' && substr( $text, $i ) =~ /\A(\$\{(?:\?|[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)\})/ ) {
+            $i += length $1;
             next;
         }
 
@@ -284,7 +291,7 @@ sub offending_tail {
     # `echo $?` reads a status from a shell that just started.
     return if @$segments < 2;
 
-    my ( $sep, $tail ) = @{ $segments->[-1] };
+    my ( $sep, $tail, $tail_start, $tail_end ) = @{ $segments->[-1] };
 
     # `cmd && echo PASS || echo "FAIL($?)"` branches on the status. The echo
     # runs only on failure, which is reporting rather than decorating.
@@ -304,17 +311,18 @@ sub offending_tail {
     # The detection pass skips blank segments. Check the entire gap so a
     # continued logical list cannot be confused with a simple newline.
     my $end = $leading[-1][3];
-    my $gap = substr $command, $end, $segments->[-1][2] - $end;
+    my $gap = substr $command, $end, $tail_start - $end;
     return ($tail) unless $gap =~ /\A(?:;|&&|\n)[ \t\n]*\z/;
-    my $suffix = substr $command, $segments->[-1][3];
+    my $suffix = substr $command, $tail_end;
     return ($tail) unless $suffix =~ /\A;?[ \t\n]*\z/;
+    return ($tail) if $tail =~ /[|<>]\z/;
 
     # These open shell constructs without parentheses or braces.
     return ($tail) if grep { $_->[1] =~ /\A(?:if|then|elif|else|for|select|while|until|do|case|function)\b/ } @leading;
 
     my $prefix = substr $command, 0, $end;
     $prefix =~ s/(?<!\\)[ \t]+\z//;
-    return ($tail) if $prefix !~ /\S/ || $prefix =~ /[|&]\z/;
+    return ($tail) if $prefix !~ /\S/ || $prefix =~ /[|&<>]\z/;
     return ( $tail, $prefix );
 }
 
@@ -350,8 +358,8 @@ sub run_hook {
 }
 
 # Cases the rule is written against, read from __DATA__ so no shell quoting
-# has to survive a Perl string literal. A literal \n in a case becomes a
-# newline; everything else is taken verbatim.
+# has to survive a Perl string literal. Use \n for newline and \x20 for
+# significant trailing space.
 sub load_cases {
     my %cases = map { $_ => [] } qw(rewrite deny keep);
     my $bucket;
@@ -363,6 +371,7 @@ sub load_cases {
             next;
         }
         $line =~ s/\\n/\n/g;
+        $line =~ s/\\x20/ /g;
         push @$bucket, $line;
     }
     return \%cases;
@@ -447,9 +456,11 @@ prek run --all-files; echo "prek=$?" => prek run --all-files
 
 # Preserve original quoting, horizontal whitespace within a command and input fields.
   printf '%s' "a; b"  && echo $? =>   printf '%s' "a; b"
-printf '%s' x\ ; echo $? => printf '%s' x\ 
+printf '%s' x\ ; echo $? => printf '%s' x\\x20
 cmd;\n\n  echo $?; => cmd
 cmd &&\n  echo $? => cmd
+cmd; echo exit=${?} => cmd
+cmd; echo exit=${PIPESTATUS[0]} => cmd
 
 [deny]
 cat <<'EOF'\nbody\nEOF\necho $? => echo $?
@@ -457,12 +468,12 @@ cat <<'EOF'\nbody\nEOF\necho $? => echo $?
 cmd; echo "exit=$? => echo "exit=$?
 cmd; echo "exit=$? $(printf "%s" value)" => echo "exit=$? $(printf "%s" value)"
 # The apparent prefix is only a comment.
-# Cases cannot start with a literal # in the case table.
 \n# comment; echo $? => echo $?
 cmd ||\necho $? => echo $?
 cmd |\necho $? => echo $?
 cmd; echo $? & next => echo $? & next
 cmd; echo $? && => echo $?
+cmd; echo $? | => echo $? |
 
 [keep]
 # Branching on the status is the legitimate use.
