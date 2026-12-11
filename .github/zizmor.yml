@@ -10,13 +10,9 @@ rules:
     config:
       policies:
         "*": hash-pin
-  # tbhb-dev/renovate-config and tbhb-dev/rules (the shared actions and
-  # reusable workflow in ci.yml) are pinned by commit to their main branches,
-  # which have no release tags by design; Renovate bumps the pins. Only ci.yml
-  # and the two renovate caller workflows reference them. Each move of either
-  # branch leaves the `# main` comment naming a newer commit until Renovate's
-  # bump merges, which is Renovate's job to catch, not a failure for every pull
-  # request.
+  # The shared actions and reusable workflows are pinned by commit to
+  # tbhb-dev/tbhbdev's main branch. Renovate updates these pins when the
+  # branch advances. Allow the pins to lag until the update merges.
   stale-action-refs:
     ignore:
       - ci.yml
