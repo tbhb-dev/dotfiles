@@ -5,11 +5,26 @@
 
 module(name = "tbhb_dev_dotfiles")
 
-bazel_dep(name = "tbhb_rules", version = "0.0.0", dev_dependency = True)
-git_override(
+bazel_dep(name = "tbhb_rules", dev_dependency = True)
+
+rules_url = "https://github.com/tbhb-dev/tbhbdev/archive/refs/tags/lib/rules/v0.1.118.tar.gz"
+
+rules_prefix = "tbhbdev-lib-rules-v0.1.118/lib/rules"
+
+rules_integrity = "sha256-OsQk7a9X//K0GOIKbv+1hzWpf+BbdgczbgaZ3WsXGwA="
+
+archive_override(
     module_name = "tbhb_rules",
-    commit = "a05c4184255f2b55dc02bf2f046b78aa560c8505",
-    remote = "https://github.com/tbhb-dev/rules.git",
+    integrity = rules_integrity,
+    strip_prefix = rules_prefix,
+    urls = [rules_url],
+)
+
+archive_override(
+    module_name = "tbhb_rules_python",
+    integrity = rules_integrity,
+    strip_prefix = rules_prefix + "/python",
+    urls = [rules_url],
 )
 
 # The tool binaries @tbhb_rules pins, so the bazel_env shims and CI name the
