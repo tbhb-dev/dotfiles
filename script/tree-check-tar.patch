@@ -1,0 +1,12 @@
+--- a/lint/private/tree_check.sh.tpl
++++ b/lint/private/tree_check.sh.tpl
+@@ -44,4 +44,8 @@
+ if [[ -s $manifest ]]; then
+-  tar -C "$runfiles/$strip_prefix" -chf - -T "$manifest" | tar -C "$tree" -xf -
++  tar -C "$runfiles/$strip_prefix" -chf - -T "$manifest" | {
++    # macOS tar stops at the end marker. Drain any remaining padding so
++    # the producer can finish writing to the pipe.
++    tar -C "$tree" -xf - && cat >/dev/null
++  }
+   chmod -R u+w "$tree"
+ fi

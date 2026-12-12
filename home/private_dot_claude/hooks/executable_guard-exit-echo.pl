@@ -1,9 +1,9 @@
 #!/usr/bin/perl
-# Refuse a Bash tool call that ends in a decorative echo of the exit status.
+# Rewrite a Bash tool call that ends in a decorative echo of the exit status.
 #
-# A PreToolUse hook. Reads the payload on stdin, and answers with a deny
-# envelope when the command's last action is an echo whose only job is to
-# report the status of the work in front of it:
+# A PreToolUse hook. Reads the payload on stdin and returns updatedInput
+# with the trailing echo removed when its only job is to report the status
+# of the work in front of it:
 #
 #     just lint 2>&1 | tail -30; echo "exit=${PIPESTATUS[0]}"
 #
@@ -16,8 +16,8 @@
 #
 # Mid-script uses of $? stay allowed: a conditional, a status captured and
 # branched on, `exit $?` propagating the real code, a `|| echo` that runs
-# only on failure. Only the trailing decorative form is refused. The case
-# table under __DATA__ is where that line is drawn; run --self-test.
+# only on failure. An ambiguous removal still blocks with the original
+# message. The case table under __DATA__ covers all three outcomes.
 #
 # Perl rather than Python because this runs in front of every Bash call and
 # startup cost is the whole budget. /usr/bin/python3 on this machine costs
@@ -90,77 +90,86 @@ sub strip_heredocs {
     return join "\n", @kept;
 }
 
-# Split a command into its top-level segments, as [separator, text] pairs.
+# Split a command into its top-level segments, recording their source spans.
 # The separator is the operator that introduced the segment, empty for the
 # first. Which operator joined a segment decides how it reads: an `|| echo`
 # runs only on failure, which is error reporting rather than decoration.
 #
 # Quotes, command substitution, and subshells all suppress the split, so
 # `bash -c 'a; b'` stays one segment and its inside is never mistaken for
-# the caller's.
+# the caller's. The unsafe flag leaves detection intact while ruling out
+# rewrites when the splitter cannot establish a reliable shell boundary.
 sub split_top_level {
     my ($text) = @_;
-    my ( @segments, $quote );
-    my ( $buf, $sep, $depth, $i ) = ( '', '', 0, 0 );
+    my ( @segments, $quote, $unsafe );
+    my ( $sep, $start, $depth, $i ) = ( '', 0, 0, 0 );
     my $n = length $text;
 
     while ( $i < $n ) {
         my $c = substr $text, $i, 1;
+        my $two = substr $text, $i, 2;
 
         if ( defined $quote ) {
+            $unsafe = 1 if $quote eq q{"} && ( $two eq '$(' || $c eq '`' );
             if ( $c eq "\\" && $quote ne "'" && $i + 1 < $n ) {
-                $buf .= substr $text, $i, 2;
                 $i += 2;
                 next;
             }
             undef $quote if $c eq $quote;
-            $buf .= $c;
             $i++;
             next;
         }
 
         if ( $c eq "\\" && $i + 1 < $n ) {
-            $buf .= substr $text, $i, 2;
+            $unsafe = 1 if $two eq "\\\n";
             $i += 2;
             next;
         }
 
         if ( $c eq q{'} || $c eq q{"} || $c eq '`' ) {
+            $unsafe = 1 if $c eq '`' || ( $c eq q{'} && $i && substr( $text, $i - 1, 1 ) eq '$' );
             $quote = $c;
-            $buf .= $c;
             $i++;
             next;
         }
 
+        # Simple braced expansions have no operators to split on.
+        if ( $two eq '${' && substr( $text, $i ) =~ /\A(\$\{(?:\?|[A-Za-z_][A-Za-z0-9_]*(?:\[\d+\])?)\})/ ) {
+            $i += length $1;
+            next;
+        }
+
         if ( $c eq '(' || $c eq '{' ) {
+            $unsafe = 1;
             $depth++;
         }
         elsif ( $c eq ')' || $c eq '}' ) {
+            $unsafe = 1;
             $depth-- if $depth > 0;
         }
         elsif ( $depth == 0 ) {
             if ( $c eq ';' || $c eq "\n" ) {
-                push @segments, [ $sep, $buf ];
-                ( $buf, $sep ) = ( '', ';' );
-                $i++;
+                push @segments, [ $sep, trim( substr $text, $start, $i - $start ), $start, $i ];
+                $sep = ';';
+                $start = ++$i;
                 next;
             }
-            my $two = substr $text, $i, 2;
             if ( $two eq '&&' || $two eq '||' ) {
-                push @segments, [ $sep, $buf ];
-                ( $buf, $sep ) = ( '', $two );
+                push @segments, [ $sep, trim( substr $text, $start, $i - $start ), $start, $i ];
+                $sep = $two;
                 $i += 2;
+                $start = $i;
                 next;
             }
+            $unsafe = 1 if $c eq '#' || $two eq '<<';
+            $unsafe = 1 if $c eq '&' && ( !$i || substr( $text, $i - 1, 1 ) !~ /[<>]/ );
         }
 
-        $buf .= $c;
         $i++;
     }
-    push @segments, [ $sep, $buf ];
+    push @segments, [ $sep, trim( substr $text, $start ), $start, $n ];
 
-    return [ grep { $_->[1] ne '' }
-             map  { [ $_->[0], trim( $_->[1] ) ] } @segments ];
+    return ( [ grep { $_->[1] ne '' } @segments ], $unsafe || defined $quote );
 }
 
 # Blank out `$( ... )` and backtick spans. A $? inside a command
@@ -271,32 +280,65 @@ sub branches_on_status {
     return 0;
 }
 
-# Return the trailing decorative status echo, or undef if there is none.
-# undef is the answer for everything ambiguous. This gate sits in front of
-# every Bash call, so a rule that is unsure must let the call through.
+# Return the trailing decorative status echo and, when safe, the shortened
+# command. Detection still runs on the text with heredoc bodies removed.
 sub offending_tail {
     my ($command) = @_;
-    my $segments = split_top_level( strip_heredocs($command) );
+    my $shell = strip_heredocs($command);
+    my ( $segments, $unsafe ) = split_top_level($shell);
 
     # Nothing in front of it, so there is no status being masked. A lone
     # `echo $?` reads a status from a shell that just started.
-    return undef if @$segments < 2;
+    return if @$segments < 2;
 
-    my ( $sep, $tail ) = @{ $segments->[-1] };
+    my ( $sep, $tail, $tail_start, $tail_end ) = @{ $segments->[-1] };
 
     # `cmd && echo PASS || echo "FAIL($?)"` branches on the status. The echo
     # runs only on failure, which is reporting rather than decorating.
-    return undef if $sep eq '||';
-    return undef unless $tail =~ $ECHO;
-    return undef if redirects_to_file($tail);
+    return if $sep eq '||';
+    return unless $tail =~ $ECHO;
+    return if redirects_to_file($tail);
 
     my @leading = @{$segments}[ 0 .. $#$segments - 1 ];
     my $names   = status_variables( \@leading );
     my $visible = strip_substitutions($tail);
 
-    return undef unless $visible =~ $STATUS || references( $visible, $names );
-    return undef if branches_on_status( $segments, $names );
-    return $tail;
+    return unless $visible =~ $STATUS || references( $visible, $names );
+    return if branches_on_status( $segments, $names );
+
+    return ($tail) if $unsafe || $shell ne $command;
+
+    # The detection pass skips blank segments. Check the entire gap so a
+    # continued logical list cannot be confused with a simple newline.
+    my $end = $leading[-1][3];
+    my $gap = substr $command, $end, $tail_start - $end;
+    return ($tail) unless $gap =~ /\A(?:;|&&|\n)[ \t\n]*\z/;
+    my $suffix = substr $command, $tail_end;
+    return ($tail) unless $suffix =~ /\A;?[ \t\n]*\z/;
+    return ($tail) if $tail =~ /[|<>]\z/;
+
+    # These open shell constructs without parentheses or braces.
+    return ($tail) if grep { $_->[1] =~ /\A(?:if|then|elif|else|for|select|while|until|do|case|function)\b/ } @leading;
+
+    my $prefix = substr $command, 0, $end;
+    $prefix =~ s/(?<!\\)[ \t]+\z//;
+    return ($tail) if $prefix !~ /\S/ || $prefix =~ /[|&<>]\z/;
+    return ( $tail, $prefix );
+}
+
+sub hook_output {
+    my ($input) = @_;
+    my ( $tail, $rewritten ) = offending_tail( $input->{command} );
+    return unless defined $tail;
+
+    # PreToolUse blocks on exit 2 and uses stderr as the reason.
+    return ( undef, sprintf( $REASON, $tail ) ) unless defined $rewritten;
+    return {
+        hookSpecificOutput => {
+            hookEventName => 'PreToolUse',
+            updatedInput  => { %$input, command => $rewritten },
+        }
+    };
 }
 
 sub run_hook {
@@ -304,52 +346,67 @@ sub run_hook {
     return unless defined $raw && length $raw;
     my $payload = JSON::PP->new->decode($raw);
     return unless ( $payload->{tool_name} // '' ) eq 'Bash';
-    my $command = $payload->{tool_input}{command};
-    return unless defined $command;
-    my $tail = offending_tail($command);
-    return unless defined $tail;
-    print JSON::PP->new->canonical->encode(
-        {   hookSpecificOutput => {
-                hookEventName            => 'PreToolUse',
-                permissionDecision       => 'deny',
-                permissionDecisionReason => sprintf( $REASON, $tail ),
-            }
-        }
-    ), "\n";
+    my $input = $payload->{tool_input};
+    return unless ref $input eq 'HASH' && defined $input->{command};
+    my ( $output, $reason ) = hook_output($input);
+    if ( defined $reason ) {
+        print STDERR "$reason\n";
+        exit 2;
+    }
+    print JSON::PP->new->canonical->encode($output), "\n" if defined $output;
     return;
 }
 
 # Cases the rule is written against, read from __DATA__ so no shell quoting
-# has to survive a Perl string literal. A literal \n in a case becomes a
-# newline; everything else is taken verbatim.
+# has to survive a Perl string literal. Use \n for newline and \x20 for
+# significant trailing space.
 sub load_cases {
-    my ( @deny, @allow );
+    my %cases = map { $_ => [] } qw(rewrite deny keep);
     my $bucket;
     while ( my $line = <DATA> ) {
         chomp $line;
         next if $line =~ /^\s*$/ || $line =~ /^#/;
-        if    ( $line eq '[deny]' )  { $bucket = \@deny;  next }
-        elsif ( $line eq '[allow]' ) { $bucket = \@allow; next }
+        if ( $line =~ /^\[(rewrite|deny|keep)\]$/ ) {
+            $bucket = $cases{$1};
+            next;
+        }
         $line =~ s/\\n/\n/g;
+        $line =~ s/\\x20/ /g;
         push @$bucket, $line;
     }
-    return ( \@deny, \@allow );
+    return \%cases;
 }
 
 sub self_test {
-    my ( $deny, $allow ) = load_cases();
+    my $cases = load_cases();
+    my $json = JSON::PP->new->canonical;
     my @failures;
-    for my $case (@$deny) {
-        push @failures, [ 'expected deny, got allow', $case ]
-          unless defined offending_tail($case);
+    for my $case ( @{ $cases->{rewrite} } ) {
+        my ( $before, $after ) = split / => /, $case, 2;
+        my $input = { command => $before, description => 'Test command' };
+        my ( $output, $reason ) = hook_output($input);
+        my $expected = {
+            hookSpecificOutput => {
+                hookEventName => 'PreToolUse',
+                updatedInput => { %$input, command => $after },
+            }
+        };
+        push @failures, [ "expected rewrite to '$after'", $before ]
+          unless defined $output && !defined $reason && $json->encode($output) eq $json->encode($expected);
     }
-    for my $case (@$allow) {
-        my $tail = offending_tail($case);
-        push @failures, [ "expected allow, denied on '$tail'", $case ]
-          if defined $tail;
+    for my $case ( @{ $cases->{deny} } ) {
+        my ( $before, $tail ) = split / => /, $case, 2;
+        my ( $output, $reason ) = hook_output( { command => $before } );
+        push @failures, [ 'expected original deny reason', $before ]
+          unless !defined $output && defined $reason && $reason eq sprintf( $REASON, $tail );
+    }
+    for my $case ( @{ $cases->{keep} } ) {
+        my ( $output, $reason ) = hook_output( { command => $case } );
+        push @failures, [ 'expected pass-through', $case ]
+          if defined $output || defined $reason;
     }
     printf "FAIL: %s\n      %s\n", @$_ for @failures;
-    my $total = @$deny + @$allow;
+    my $total = @{ $cases->{rewrite} } + @{ $cases->{deny} } + @{ $cases->{keep} };
     printf "%d/%d cases pass\n", $total - @failures, $total;
     return @failures ? 1 : 0;
 }
@@ -364,40 +421,61 @@ eval { run_hook(); 1 } or exit 0;
 exit 0;
 
 __DATA__
-[deny]
-just lint-commit-msg 2>&1 | tail -30; echo "exit=${PIPESTATUS[0]}"
-just lint; echo "exit=$?"
-go test ./... && echo "exit=$?"
-make build\necho "exit code: $?"
-npm run lint; rc=$?; echo $rc
-cargo build; echo $?
-pytest; echo "status: $?"
-ruff check .; printf 'exit=%d\n' $?
-go vet ./...; echo "exit=${?}"
-cmd | tail -20; echo "exit=$pipestatus[1]"
-cmd; STATUS=$?; echo "STATUS=$STATUS"
-cmd; echo "exit=$?" >&2
-cmd; echo "---"; echo "exit=$?"
-cmd; echo exit=$?
-cmd; echo "exit=$?" > /dev/null
-set -o pipefail\njust lint 2>&1 | tail -5\necho "rc=$?"
-cmd; echo "exit=$?" | tee -a run.log
+[rewrite]
+just lint-commit-msg 2>&1 | tail -30; echo "exit=${PIPESTATUS[0]}" => just lint-commit-msg 2>&1 | tail -30
+just lint; echo "exit=$?" => just lint
+go test ./... && echo "exit=$?" => go test ./...
+make build\necho "exit code: $?" => make build
+npm run lint; rc=$?; echo $rc => npm run lint; rc=$?
+cargo build; echo $? => cargo build
+pytest; echo "status: $?" => pytest
+ruff check .; printf 'exit=%d\n' $? => ruff check .
+go vet ./...; echo "exit=${?}" => go vet ./...
+cmd | tail -20; echo "exit=$pipestatus[1]" => cmd | tail -20
+cmd; STATUS=$?; echo "STATUS=$STATUS" => cmd; STATUS=$?
+cmd; echo "exit=$?" >&2 => cmd
+cmd; echo "---"; echo "exit=$?" => cmd; echo "---"
+cmd; echo exit=$? => cmd
+cmd; echo "exit=$?" > /dev/null => cmd
+set -o pipefail\njust lint 2>&1 | tail -5\necho "rc=$?" => set -o pipefail\njust lint 2>&1 | tail -5
+cmd; echo "exit=$?" | tee -a run.log => cmd
 # Label forms observed in this account's own transcripts. The label is
 # unconstrained: any tool name, any decoration, or none at all.
-apm install 2>&1 | tail -20; echo "EXIT=$?"
-just lint 2>&1 | tail -25; echo "EXIT=${PIPESTATUS[0]}"
-just lint 2>&1 | tail -40; echo "EXIT=${pipestatus[1]}"
-vale --output=line README.md; echo "exit: $?"
-just lint-shell; echo "recipe exit=$?"
-just merge-guard proto/x 2>&1 | tail -15 && echo "GUARD_EXIT=$?"
-just lint 2>&1 | tail -40; echo "EXIT:$?"
-cspell lint .; echo "cspell:$?"
-just lint-pkg x 2>&1 | tail -5\necho "=== rc=$? ==="
-just test; echo "--- exit $?"
-just lint; echo "(exit $?)"
-prek run --all-files; echo "prek=$?"
+apm install 2>&1 | tail -20; echo "EXIT=$?" => apm install 2>&1 | tail -20
+just lint 2>&1 | tail -25; echo "EXIT=${PIPESTATUS[0]}" => just lint 2>&1 | tail -25
+just lint 2>&1 | tail -40; echo "EXIT=${pipestatus[1]}" => just lint 2>&1 | tail -40
+vale --output=line README.md; echo "exit: $?" => vale --output=line README.md
+just lint-shell; echo "recipe exit=$?" => just lint-shell
+just merge-guard proto/x 2>&1 | tail -15 && echo "GUARD_EXIT=$?" => just merge-guard proto/x 2>&1 | tail -15
+just lint 2>&1 | tail -40; echo "EXIT:$?" => just lint 2>&1 | tail -40
+cspell lint .; echo "cspell:$?" => cspell lint .
+just lint-pkg x 2>&1 | tail -5\necho "=== rc=$? ===" => just lint-pkg x 2>&1 | tail -5
+just test; echo "--- exit $?" => just test
+just lint; echo "(exit $?)" => just lint
+prek run --all-files; echo "prek=$?" => prek run --all-files
 
-[allow]
+# Preserve original quoting, horizontal whitespace within a command and input fields.
+  printf '%s' "a; b"  && echo $? =>   printf '%s' "a; b"
+printf '%s' x\ ; echo $? => printf '%s' x\\x20
+cmd;\n\n  echo $?; => cmd
+cmd &&\n  echo $? => cmd
+cmd; echo exit=${?} => cmd
+cmd; echo exit=${PIPESTATUS[0]} => cmd
+
+[deny]
+cat <<'EOF'\nbody\nEOF\necho $? => echo $?
+(cmd); echo $? => echo $?
+cmd; echo "exit=$? => echo "exit=$?
+cmd; echo "exit=$? $(printf "%s" value)" => echo "exit=$? $(printf "%s" value)"
+# The apparent prefix is only a comment.
+\n# comment; echo $? => echo $?
+cmd ||\necho $? => echo $?
+cmd |\necho $? => echo $?
+cmd; echo $? & next => echo $? & next
+cmd; echo $? && => echo $?
+cmd; echo $? | => echo $? |
+
+[keep]
 # Branching on the status is the legitimate use.
 cmd; if [ $? -ne 0 ]; then echo "failed"; exit 1; fi
 cmd; rc=$?; if [ $rc -ne 0 ]; then echo "failed: $rc"; fi; exit $rc

@@ -16,6 +16,8 @@ rules_integrity = "sha256-OsQk7a9X//K0GOIKbv+1hzWpf+BbdgczbgaZ3WsXGwA="
 archive_override(
     module_name = "tbhb_rules",
     integrity = rules_integrity,
+    patch_strip = 1,
+    patches = ["//:script/tree-check-tar.patch"],
     strip_prefix = rules_prefix,
     urls = [rules_url],
 )
