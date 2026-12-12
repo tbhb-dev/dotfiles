@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright Tony Burns
+
+set -euo pipefail
+
+run_check() {
+	case "$1" in
+	affected-tests)
+		bazel test --test_output=errors //...
+		;;
+	gazelle)
+		echo 'SKIP gazelle (this repository has no Gazelle check)'
+		;;
+	prose)
+		bazel test --test_output=errors //:cspell_test //:rumdl_test //:vale_test
+		;;
+	lint-baselines)
+		bazel run //:gitleaks_history -- --log-opts='--diff-merges=first-parent HEAD'
+		;;
+	*)
+		echo "Unknown preflight check: $1" >&2
+		exit 2
+		;;
+	esac
+}
+
+cd "${BUILD_WORKSPACE_DIRECTORY:?Run this target with bazel run //:preflight}"
+
+if [[ $# -eq 0 ]]; then
+	for check in affected-tests gazelle prose lint-baselines; do
+		run_check "$check"
+	done
+elif [[ $# -eq 2 && "$1" == --check ]]; then
+	run_check "$2"
+else
+	echo 'Usage: bazel run //:preflight -- [--check STAGE]' >&2
+	exit 2
+fi

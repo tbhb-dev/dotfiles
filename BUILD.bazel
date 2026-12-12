@@ -3,6 +3,7 @@
 
 load("@bazel_env.bzl", "bazel_env")
 load("@buildifier_prebuilt//:rules.bzl", "buildifier_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(
     "@tbhb_rules//lint:defs.bzl",
@@ -24,7 +25,15 @@ load(
 )
 load("@tbhb_rules//repo:defs.bzl", "repo_files", "repo_layout_test")
 
-repo_files(exclude = ["home/**"])
+repo_files(exclude = [
+    ".github/PULL_REQUEST_DRAFT.md",
+    "home/**",
+])
+
+sh_binary(
+    name = "preflight",
+    srcs = ["script/preflight"],
+)
 
 gitleaks_test(
     name = "gitleaks_test",
