@@ -5,11 +5,26 @@
 
 module(name = "tbhb_dev_dotfiles")
 
-bazel_dep(name = "tbhb_rules", version = "0.0.0", dev_dependency = True)
-git_override(
+bazel_dep(name = "tbhb_rules", dev_dependency = True)
+
+rules_url = "https://github.com/tbhb-dev/tbhbdev/archive/refs/tags/lib/rules/v0.1.118.tar.gz"
+
+rules_prefix = "tbhbdev-lib-rules-v0.1.118/lib/rules"
+
+rules_integrity = "sha256-OsQk7a9X//K0GOIKbv+1hzWpf+BbdgczbgaZ3WsXGwA="
+
+archive_override(
     module_name = "tbhb_rules",
-    commit = "a05c4184255f2b55dc02bf2f046b78aa560c8505",
-    remote = "https://github.com/tbhb-dev/rules.git",
+    integrity = rules_integrity,
+    strip_prefix = rules_prefix,
+    urls = [rules_url],
+)
+
+archive_override(
+    module_name = "tbhb_rules_python",
+    integrity = rules_integrity,
+    strip_prefix = rules_prefix + "/python",
+    urls = [rules_url],
 )
 
 # The tool binaries @tbhb_rules pins, so the bazel_env shims and CI name the
@@ -60,8 +75,8 @@ http_file(
     name = "vale_proselint",
     dev_dependency = True,
     downloaded_file_path = "proselint.zip",
-    sha256 = "48b1fb481ba44f6505d44346b283f6cdc74efd234f913bbdb09bf34420fab81c",
-    url = "https://github.com/errata-ai/proselint/releases/download/v0.3.4/proselint.zip",
+    sha256 = "e09f637e4a7beab802c3fb7c9259ec2b2f383fdd4b24b329e3fe50a715a45e67",
+    url = "https://github.com/errata-ai/proselint/releases/download/v0.4.0/proselint.zip",
 )
 
 http_file(
@@ -89,20 +104,20 @@ _CHEZMOI_BUILD = """exports_files(["chezmoi"], visibility = ["//visibility:publi
 http_archive(
     name = "chezmoi_macos_arm64",
     build_file_content = _CHEZMOI_BUILD,
-    sha256 = "fbc7b86c7b36eb0448e2a99a616b6d32f022d1f3895076ad44f4c5d65a77fe60",
-    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.1/chezmoi_2.74.1_darwin_arm64.tar.gz"],
+    sha256 = "fa14debabd557a9bb88a35c2950be6f5a8adf12e1c8cc26a9e0ee62fe0bdef2b",
+    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.2/chezmoi_2.74.2_darwin_arm64.tar.gz"],
 )
 
 http_archive(
     name = "chezmoi_linux_x86_64",
     build_file_content = _CHEZMOI_BUILD,
-    sha256 = "ae01c66b1a6dbf563667c63fbbd9986b3cfa3c98dd266ddee732f63e8af2e9d1",
-    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.1/chezmoi_2.74.1_linux_amd64.tar.gz"],
+    sha256 = "5f2024119a1860f18f2243b892dd43a79f0fefe2ebef9786ee143f4d5fd69ccb",
+    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.2/chezmoi_2.74.2_linux_amd64.tar.gz"],
 )
 
 http_archive(
     name = "chezmoi_linux_arm64",
     build_file_content = _CHEZMOI_BUILD,
-    sha256 = "8c62619c4303770342e7c7e75d168b6cc6efee4ad5e4b994980de7cf794d68e2",
-    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.1/chezmoi_2.74.1_linux_arm64.tar.gz"],
+    sha256 = "bb1521dd02aff3967d61937213110e79ddd6e181e0856cf51e80dba01fda245f",
+    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.2/chezmoi_2.74.2_linux_arm64.tar.gz"],
 )
