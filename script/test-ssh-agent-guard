@@ -115,11 +115,11 @@ render_refuse() {
 		--override-data "${data%\}}"',"sshAgentRefuseUser":"'"$1"'","sshAgentRefuseHosts":'"$2"'}' \
 		<"${src}/private_dot_ssh/private_config.tmpl" 2>/dev/null
 }
-if render_refuse owner '[""]' | grep -q 'kill'; then
+if render_refuse owner '[""]' | grep 'kill' >/dev/null; then
 	echo "FAIL the guard is rendered for an empty host entry"
 	fail=1
 fi
-if ! render_refuse owner '["", "a.invalid"]' | grep -q '^Match host "a.invalid" '; then
+if ! render_refuse owner '["", "a.invalid"]' | grep '^Match host "a.invalid" ' >/dev/null; then
 	echo "FAIL an empty host entry is not dropped"
 	fail=1
 fi
