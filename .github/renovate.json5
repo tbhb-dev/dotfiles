@@ -6,8 +6,8 @@
 
   // Renovate updates these pins as tbhb-dev/tbhbdev's main branch advances.
   extends: [
-    "github>tbhb-dev/tbhbdev//lib/renovate-config/default.json5#1993794668352d6a22d67ae6641433f314d2c027", // main
-    "github>tbhb-dev/tbhbdev//lib/renovate-config/bazel.json5#1993794668352d6a22d67ae6641433f314d2c027", // main
+    "github>tbhb-dev/tbhbdev//lib/renovate-config/default.json5#9f0e67e0d04542401cef974018ccd8f2636f0778", // main
+    "github>tbhb-dev/tbhbdev//lib/renovate-config/bazel.json5#9f0e67e0d04542401cef974018ccd8f2636f0778", // main
   ],
 
   // tbhb-dev/dotfiles: one Bazel module, no Go, so no go.json5.
