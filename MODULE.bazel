@@ -106,20 +106,20 @@ _CHEZMOI_BUILD = """exports_files(["chezmoi"], visibility = ["//visibility:publi
 http_archive(
     name = "chezmoi_macos_arm64",
     build_file_content = _CHEZMOI_BUILD,
-    sha256 = "fa14debabd557a9bb88a35c2950be6f5a8adf12e1c8cc26a9e0ee62fe0bdef2b",
-    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.2/chezmoi_2.74.2_darwin_arm64.tar.gz"],
+    sha256 = "685845cb4018e9c99c6ab3aa8d14bef095f2d3eef74daf18bf88001bd69de013",
+    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.75.0/chezmoi_2.75.0_darwin_arm64.tar.gz"],
 )
 
 http_archive(
     name = "chezmoi_linux_x86_64",
     build_file_content = _CHEZMOI_BUILD,
-    sha256 = "5f2024119a1860f18f2243b892dd43a79f0fefe2ebef9786ee143f4d5fd69ccb",
-    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.2/chezmoi_2.74.2_linux_amd64.tar.gz"],
+    sha256 = "b98d9f3b398399417924a8f999b36a3bad6f970d0758897f7299abf437e18f84",
+    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.75.0/chezmoi_2.75.0_linux_amd64.tar.gz"],
 )
 
 http_archive(
     name = "chezmoi_linux_arm64",
     build_file_content = _CHEZMOI_BUILD,
-    sha256 = "bb1521dd02aff3967d61937213110e79ddd6e181e0856cf51e80dba01fda245f",
-    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.74.2/chezmoi_2.74.2_linux_arm64.tar.gz"],
+    sha256 = "e591b245c90a553ca7c5cdf124db4f91fecce93a7e1d8ebdb7bc9cca07143133",
+    urls = ["https://github.com/twpayne/chezmoi/releases/download/v2.75.0/chezmoi_2.75.0_linux_arm64.tar.gz"],
 )
