@@ -2,7 +2,7 @@
 # Copyright Tony Burns
 
 [tools]
-prek = "0.6.1"
+prek = "0.6.2"
 
 [settings]
 locked = true
