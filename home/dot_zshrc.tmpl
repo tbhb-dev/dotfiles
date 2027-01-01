@@ -102,7 +102,7 @@ claude() {
   if [[ -f $root/.mcp.json ]] && command grep -q '"awrel"' "$root/.mcp.json" \
     && { (( $# == 0 )) || [[ $1 == -* ]]; } \
     && (( ! ${@[(I)-p]} && ! ${@[(I)--print]} && ! ${@[(I)--dangerously-load-development-channels]} )); then
-    command claude --dangerously-load-development-channels server:awrel "$@"
+    command claude --dangerously-load-development-channels server:awrel server:agent-mail "$@"
   else
     command claude "$@"
   fi
